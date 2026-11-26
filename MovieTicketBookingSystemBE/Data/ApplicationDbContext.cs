@@ -40,6 +40,11 @@ namespace MovieTicketBookingSystemBE.Data
                 .HasOne(t => t.Booking)
                 .WithMany()
                 .HasForeignKey(t => t.BookingId);
+
+            // One ticket per seat per booking. The database itself blocks duplicates.
+            modelBuilder.Entity<Ticket>()
+                .HasIndex(t => new { t.BookingId, t.Seats })
+                .IsUnique();
         }
 
     }

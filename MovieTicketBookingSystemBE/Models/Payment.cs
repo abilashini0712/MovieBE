@@ -16,6 +16,9 @@ namespace MovieTicketBookingSystemBE.Models
         public string StripeSessionId { get; set; }
             = string.Empty;
 
+        public string StripePaymentIntentId { get; set; } = string.Empty;
+
+
         public string Status { get; set; } = "Pending";
 
         

@@ -15,6 +15,9 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+
+
+
 // Database configuration
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(
@@ -68,6 +71,8 @@ builder.Services.AddScoped<
     MovieTicketBookingSystemBE.Services.JwtService>();
 
 builder.Services.AddScoped<TicketService>();
+
+builder.Services.AddScoped<MovieTicketBookingSystemBE.Services.PaymentFulfillmentService>();
 
 var app = builder.Build();
 

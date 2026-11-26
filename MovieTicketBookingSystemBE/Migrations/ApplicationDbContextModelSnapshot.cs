@@ -185,6 +185,10 @@ namespace MovieTicketBookingSystemBE.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("StripePaymentIntentId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("StripeSessionId")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -252,7 +256,7 @@ namespace MovieTicketBookingSystemBE.Migrations
 
                     b.Property<string>("Seats")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<string>("Time")
                         .IsRequired()
@@ -260,9 +264,10 @@ namespace MovieTicketBookingSystemBE.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId");
-
                     b.HasIndex("QrToken")
+                        .IsUnique();
+
+                    b.HasIndex("BookingId", "Seats")
                         .IsUnique();
 
                     b.ToTable("Tickets");

@@ -1,33 +1,35 @@
-﻿
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MovieTicketBookingSystemBE.Data;
 using MovieTicketBookingSystemBE.DTO.PaymentDto;
 using MovieTicketBookingSystemBE.Models;
+using MovieTicketBookingSystemBE.Services;
 using Stripe;
-using Stripe.Checkout;
 
 namespace MovieTicketBookingSystemBE.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    
     public class PaymentController : ControllerBase
     {
         private readonly ApplicationDbContext _context;
         private readonly IConfiguration _configuration;
+        private readonly PaymentFulfillmentService _fulfillment;
 
         public PaymentController(
             ApplicationDbContext context,
-            IConfiguration configuration)
+            IConfiguration configuration,
+            PaymentFulfillmentService fulfillment)
         {
             _context = context;
             _configuration = configuration;
+            _fulfillment = fulfillment;
         }
 
-        [HttpPost("create-checkout-session")]
-        public async Task<IActionResult> CreateCheckoutSession(
+        // STEP 1: called when the payment page opens.
+        // Creates a PaymentIntent and returns what the browser needs.
+        [HttpPost("create-payment-intent")]
+        public async Task<IActionResult> CreatePaymentIntent(
             CreateStripeCheckoutDto dto)
         {
             var booking = await _context.Bookings
@@ -39,25 +41,18 @@ namespace MovieTicketBookingSystemBE.Controllers
             if (booking.Tickets <= 0)
                 return BadRequest("Invalid ticket quantity.");
 
-            var priceText = _configuration[
-                "TicketPricing:PricePerTicketMinorUnits"];
+            // Price comes from SERVER config - never trust the browser for it
+            var priceText = _configuration["TicketPricing:PricePerTicketMinorUnits"];
 
-            if (!long.TryParse(priceText, out long pricePerTicket)
-                || pricePerTicket <= 0)
-            {
-                return StatusCode(500,
-                    "Ticket pricing is not configured.");
-            }
+            if (!long.TryParse(priceText, out long pricePerTicket) || pricePerTicket <= 0)
+                return StatusCode(500, "Ticket pricing is not configured.");
 
-            var currency = _configuration[
-                "TicketPricing:Currency"] ?? "usd";
+            var currency = _configuration["TicketPricing:Currency"] ?? "usd";
 
             long totalAmount;
-
             try
             {
-                totalAmount = checked(
-                    pricePerTicket * booking.Tickets);
+                totalAmount = checked(pricePerTicket * booking.Tickets);
             }
             catch (OverflowException)
             {
@@ -65,13 +60,42 @@ namespace MovieTicketBookingSystemBE.Controllers
             }
 
             var secretKey = _configuration["Stripe:SecretKey"];
+            var publishableKey = _configuration["Stripe:PublishableKey"];
 
-            if (string.IsNullOrWhiteSpace(secretKey))
-                return StatusCode(500,
-                    "Stripe is not configured.");
+            if (string.IsNullOrWhiteSpace(secretKey) ||
+                string.IsNullOrWhiteSpace(publishableKey))
+                return StatusCode(500, "Stripe is not configured.");
 
             StripeConfiguration.ApiKey = secretKey;
+            var intentService = new PaymentIntentService();
 
+            // If the user refreshes the page, reuse the unfinished PaymentIntent
+            // instead of creating a new one every time.
+            var pendingPayment = await _context.Payments.FirstOrDefaultAsync(p =>
+                p.BookingId == booking.Id &&
+                p.Status == "Pending" &&
+                p.StripePaymentIntentId != "");
+
+            if (pendingPayment != null)
+            {
+                var existing = await intentService
+                    .GetAsync(pendingPayment.StripePaymentIntentId);
+
+                if (existing.Amount == totalAmount &&
+                    existing.Status != "succeeded" &&
+                    existing.Status != "canceled")
+                {
+                    return Ok(new
+                    {
+                        clientSecret = existing.ClientSecret,
+                        publishableKey,
+                        amount = totalAmount,
+                        currency
+                    });
+                }
+            }
+
+            // Save our own payment row first so we have an Id for the metadata
             var payment = new Payment
             {
                 BookingId = booking.Id,
@@ -83,84 +107,59 @@ namespace MovieTicketBookingSystemBE.Controllers
             _context.Payments.Add(payment);
             await _context.SaveChangesAsync();
 
-            var options = new SessionCreateOptions
+            var options = new PaymentIntentCreateOptions
             {
-                Mode = "payment",
+                Amount = totalAmount,
+                Currency = currency,
 
-                SuccessUrl =
-                    "https://localhost:7122/paymentResult"
-                    + "?session_id={CHECKOUT_SESSION_ID}",
-
-                CancelUrl =
-                    $"https://localhost:7122/payment/{booking.Id}",
-
-                ClientReferenceId = booking.Id.ToString(),
+                // Lets Stripe show every payment method enabled in your dashboard
+                AutomaticPaymentMethods =
+                    new PaymentIntentAutomaticPaymentMethodsOptions
+                    {
+                        Enabled = true
+                    },
 
                 Metadata = new Dictionary<string, string>
                 {
                     ["PaymentId"] = payment.Id.ToString(),
                     ["BookingId"] = booking.Id.ToString()
-                },
-
-                LineItems = new List<SessionLineItemOptions>
-                {
-                    new SessionLineItemOptions
-                    {
-                        Quantity = booking.Tickets,
-
-                        PriceData = new SessionLineItemPriceDataOptions
-                        {
-                            Currency = currency,
-
-                            UnitAmount = pricePerTicket,
-
-                            ProductData =
-                                new SessionLineItemPriceDataProductDataOptions
-                                {
-                                    Name = "Movie Ticket"
-                                }
-                        }
-                    }
                 }
             };
 
-            var service = new SessionService();
-            var session = await service.CreateAsync(options);
+            var intent = await intentService.CreateAsync(options);
 
-            payment.StripeSessionId = session.Id;
+            payment.StripePaymentIntentId = intent.Id;
             await _context.SaveChangesAsync();
 
             return Ok(new
             {
-                checkoutUrl = session.Url
+                clientSecret = intent.ClientSecret,
+                publishableKey,
+                amount = totalAmount,
+                currency
             });
         }
 
-        [HttpGet("status/{sessionId}")]
-        public async Task<IActionResult> GetPaymentStatus(string sessionId)
+        // Optional: check status from your own database
+        [HttpGet("status/{paymentIntentId}")]
+        public async Task<IActionResult> GetPaymentStatus(string paymentIntentId)
         {
             var payment = await _context.Payments
-                .FirstOrDefaultAsync(p => p.StripeSessionId == sessionId);
+                .FirstOrDefaultAsync(p => p.StripePaymentIntentId == paymentIntentId);
 
             if (payment == null)
-            {
                 return NotFound("Payment not found.");
-            }
 
-            return Ok(new
-            {
-                status = payment.Status,
-                bookingId = payment.BookingId
-            });
+            return Ok(new { status = payment.Status, bookingId = payment.BookingId });
         }
 
-
-        [HttpPost("confirm-session/{sessionId}")]
-        public async Task<IActionResult> ConfirmSession(string sessionId)
+        // STEP 2: called by /paymentResult after Stripe redirects back.
+        // We ask Stripe directly, so a user can't fake a "paid" result.
+        [HttpPost("confirm-payment/{paymentIntentId}")]
+        public async Task<IActionResult> ConfirmPayment(string paymentIntentId)
         {
             try
             {
-                // 1. Configure Stripe
                 var secretKey = _configuration["Stripe:SecretKey"];
 
                 if (string.IsNullOrWhiteSpace(secretKey))
@@ -168,113 +167,26 @@ namespace MovieTicketBookingSystemBE.Controllers
 
                 StripeConfiguration.ApiKey = secretKey;
 
-                // 2. Retrieve actual session from Stripe
-                var service = new SessionService();
-                var session = await service.GetAsync(sessionId);
+                var intent = await new PaymentIntentService().GetAsync(paymentIntentId);
 
-                if (session == null || session.PaymentStatus != "paid")
+                // Not paid yet (still processing or failed)
+                if (intent.Status != "succeeded")
                 {
-                    return Ok(new
-                    {
-                        status = "Pending",
-                        bookingId = 0
-                    });
+                    return Ok(new { status = "Pending", bookingId = 0 });
                 }
 
-                // 3. Get PaymentId from Stripe metadata
-                var paymentIdText =
-                    session.Metadata?.GetValueOrDefault("PaymentId");
+                var payment = await _fulfillment.VerifyAndFulfillAsync(intent);
 
-                if (!int.TryParse(paymentIdText, out int paymentId))
-                    return BadRequest("Invalid payment metadata.");
-
-                // 4. Find payment in database
-                var payment = await _context.Payments
-                    .FirstOrDefaultAsync(p => p.Id == paymentId);
-
-                if (payment == null ||
-                    payment.StripeSessionId != session.Id ||
-                    payment.Amount != session.AmountTotal ||
-                    !string.Equals(
-                        payment.Currency,
-                        session.Currency,
-                        StringComparison.OrdinalIgnoreCase))
-                {
+                if (payment == null)
                     return BadRequest("Payment verification failed.");
-                }
 
-                // 5. Find booking
-                var booking = await _context.Bookings
-                    .FirstOrDefaultAsync(b => b.Id == payment.BookingId);
-
-                if (booking == null)
-                    return NotFound("Booking not found.");
-
-                // 6. Update payment status
-                payment.Status = "Paid";
-
-                // 7. Get booked seats
-                var seats = (booking.Seats ?? string.Empty)
-                    .Split(
-                        ',',
-                        StringSplitOptions.RemoveEmptyEntries |
-                        StringSplitOptions.TrimEntries)
-                    .Select(s => s.Trim())
-                    .Where(s => !string.IsNullOrWhiteSpace(s))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                if (seats.Count == 0)
-                    return BadRequest("No seats found for this booking.");
-
-                // 8. Avoid creating duplicate tickets
-                var existingSeats = await _context.Tickets
-                    .Where(t => t.BookingId == booking.Id)
-                    .Select(t => t.Seats)
-                    .ToListAsync();
-
-                var existingSeatSet = new HashSet<string>(
-                    existingSeats,
-                    StringComparer.OrdinalIgnoreCase);
-
-                // 9. Create missing tickets
-                foreach (var seat in seats)
-                {
-                    if (existingSeatSet.Contains(seat))
-                        continue;
-
-                    var ticket = new Ticket
-                    {
-                        BookingId = booking.Id,
-                        Date = booking.Date,
-                        Time = booking.Time,
-                        Cinemas = booking.Cinemas,
-                        Seats = seat,
-                        QrToken = Guid.NewGuid().ToString("N"),
-                        IsUsed = false
-                    };
-
-                    _context.Tickets.Add(ticket);
-                    existingSeatSet.Add(seat);
-                }
-
-                // 10. Save payment and tickets
-                await _context.SaveChangesAsync();
-
-                return Ok(new
-                {
-                    status = "Paid",
-                    bookingId = payment.BookingId
-                });
+                return Ok(new { status = "Paid", bookingId = payment.BookingId });
             }
             catch (StripeException ex)
             {
-                return StatusCode(
-                    502,
+                return StatusCode(502,
                     "Unable to verify payment with Stripe: " + ex.Message);
             }
         }
-
-
     }
 }
