@@ -229,6 +229,29 @@ namespace MovieTicketBookingSystemBE.Migrations
                     b.ToTable("Registers");
                 });
 
+            modelBuilder.Entity("MovieTicketBookingSystemBE.Models.SnackModel", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<byte[]>("Image")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal>("Price")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Snacks");
+                });
+
             modelBuilder.Entity("MovieTicketBookingSystemBE.Models.Ticket", b =>
                 {
                     b.Property<int>("Id")

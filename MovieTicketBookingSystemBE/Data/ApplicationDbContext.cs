@@ -26,6 +26,8 @@ namespace MovieTicketBookingSystemBE.Data
 
         public DbSet<Contact> Contacts { get; set; }
 
+        public DbSet<SnackModel> Snacks { get; set; }
+
 
         protected override void OnModelCreating(
            ModelBuilder modelBuilder)
