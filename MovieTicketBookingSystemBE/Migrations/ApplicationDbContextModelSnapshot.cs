@@ -62,6 +62,30 @@ namespace MovieTicketBookingSystemBE.Migrations
                     b.ToTable("Bookings");
                 });
 
+            modelBuilder.Entity("MovieTicketBookingSystemBE.Models.CartItemModel", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SnackId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SnackId");
+
+                    b.ToTable("CartItems");
+                });
+
             modelBuilder.Entity("MovieTicketBookingSystemBE.Models.Contact", b =>
                 {
                     b.Property<int>("Id")
@@ -305,6 +329,17 @@ namespace MovieTicketBookingSystemBE.Migrations
                         .IsRequired();
 
                     b.Navigation("Register");
+                });
+
+            modelBuilder.Entity("MovieTicketBookingSystemBE.Models.CartItemModel", b =>
+                {
+                    b.HasOne("MovieTicketBookingSystemBE.Models.SnackModel", "Snack")
+                        .WithMany()
+                        .HasForeignKey("SnackId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Snack");
                 });
 
             modelBuilder.Entity("MovieTicketBookingSystemBE.Models.Login", b =>

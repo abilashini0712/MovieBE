@@ -28,6 +28,8 @@ namespace MovieTicketBookingSystemBE.Data
 
         public DbSet<SnackModel> Snacks { get; set; }
 
+        public DbSet<CartItemModel> CartItems { get; set; }
+
 
         protected override void OnModelCreating(
            ModelBuilder modelBuilder)
